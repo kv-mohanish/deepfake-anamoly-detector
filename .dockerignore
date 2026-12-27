@@ -1,0 +1,9 @@
+.git
+.github
+**/__pycache__
+.venv
+datasets
+fixtures
+reports
+*.log
+.env

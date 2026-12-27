@@ -1,0 +1,94 @@
+openapi: 3.0.3
+info:
+  title: Verity Image Anomaly API
+  version: 1.0.0
+  description: Statistical anomaly scoring. Not a deepfake probability or proof of authenticity.
+paths:
+  /health/live:
+    get:
+      summary: HTTP liveness
+      responses:
+        '200':
+          description: Running
+  /health/ready:
+    get:
+      summary: Model readiness (initializes on first request)
+      responses:
+        '200':
+          description: Ready
+        '503':
+          $ref: '#/components/responses/Error'
+  /v1/model:
+    get:
+      summary: Model metadata and limitations
+      responses:
+        '200':
+          description: Model metadata
+  /v1/predict:
+    post:
+      summary: Score exactly one still image
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              additionalProperties: false
+              properties:
+                image:
+                  type: string
+                  format: binary
+                  description: JPEG, PNG or WebP, up to 10 MiB and 25 megapixels
+      responses:
+        '200':
+          description: Statistical decision score
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [score, is_anomaly, verdict, threshold, model_version, request_id, disclaimer]
+                properties:
+                  score:
+                    type: number
+                    format: double
+                  is_anomaly:
+                    type: boolean
+                  verdict:
+                    type: string
+                    enum: [anomaly, in_distribution]
+                  threshold:
+                    type: number
+                    format: double
+                  model_version:
+                    type: string
+                  request_id:
+                    type: string
+                  disclaimer:
+                    type: string
+        '400':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+components:
+  responses:
+    Error:
+      description: Request or model error
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, code, request_id]
+            properties:
+              error:
+                type: string
+              code:
+                type: string
+              request_id:
+                type: string
