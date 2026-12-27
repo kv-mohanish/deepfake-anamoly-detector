@@ -100,7 +100,7 @@ docker run --rm -p 127.0.0.1:8000:8000 verity-anomaly
 curl http://127.0.0.1:8000/health/ready
 ```
 
-The image runs a non-root process; standard VGG16 weights are downloaded at build time. Use /health/live as a liveness probe and /health/ready as readiness (first warmup may take time). One worker, two threads, and bounded inference keep memory predictable; scale only after load tests. Behind a TLS reverse proxy, add access controls, per-user rate limiting, body/request timeouts, metrics and tracing, vulnerability scans and privacy/retention policy. Do not expose the unauthenticated research service publicly without those controls. The Docker healthcheck verifies the process, not model accuracy.
+The image runs a non-root process with lean CPU-only API dependencies, separate from Streamlit and its Arrow dependency; standard VGG16 weights are downloaded at build time. Use /health/live as a liveness probe and /health/ready as readiness (first warmup may take time). One worker, two threads, and bounded inference keep memory predictable; scale only after load tests. Behind a TLS reverse proxy, add access controls, per-user rate limiting, body/request timeouts, metrics and tracing, vulnerability scans and privacy/retention policy. Do not expose the unauthenticated research service publicly without those controls. The Docker healthcheck verifies the process, not model accuracy.
 
 ## Verification
 

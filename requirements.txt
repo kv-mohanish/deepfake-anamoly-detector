@@ -1,9 +1,6 @@
-# Runtime (Python 3.11, Linux/macOS/Windows compatible)
+# Local development (Python 3.11)
+-r requirements-core.txt
 tensorflow>=2.16,<2.19
-numpy>=1.26,<2
-pillow>=10.3,<12
-joblib>=1.3,<2
-scikit-learn==1.7.2
-Flask>=3.1,<4
-gunicorn>=23,<24; platform_system != "Windows"
+# Arrow 19 supports the NumPy 1.26 runtime; newer versions may require NumPy 2.
+pyarrow==19.0.1
 streamlit>=1.38,<2
