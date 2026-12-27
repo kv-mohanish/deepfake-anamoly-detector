@@ -1,7 +1,6 @@
-streamlit
-tensorflow
-numpy
-pillow
-joblib
-scikit-learn
-pymongo
+# Local development (Python 3.11)
+-r requirements-core.txt
+tensorflow>=2.16,<2.19
+# Arrow 19 supports the NumPy 1.26 runtime; newer versions may require NumPy 2.
+pyarrow==19.0.1
+streamlit>=1.38,<2

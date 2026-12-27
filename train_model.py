@@ -1,84 +1,66 @@
-import numpy as np
-import tensorflow as tf
-from tensorflow.keras.applications import VGG16
-from tensorflow.keras.preprocessing import image
-from sklearn.svm import OneClassSVM
-from sklearn.preprocessing import StandardScaler
-import tensorflow_datasets as tfds
-import os
-import joblib  # Import joblib to save the models
+"""Train a candidate using only an explicitly supplied authorized reference directory."""
+import argparse
+import json
+from pathlib import Path
+import re
+from detector import decode_image, sha256_file, MAX_BYTES
 
-# --- Step 1: Data Preparation and Feature Extraction ---
-def extract_features(dataset, model, max_images=2000): # Still 2000 images
-    """
-    Extracts features from a TensorFlow dataset using a pre-trained CNN.
-    """
-    features = []
-    print(f"Extracting features from up to {max_images} images from the dataset...")
-    count = 0
-    for element in dataset.take(max_images):
-        try:
-            img_tensor = element['image']
-            img_tensor = tf.image.resize(img_tensor, (224, 224))
-            img_tensor = tf.expand_dims(img_tensor, axis=0)
-            img_tensor = tf.keras.applications.vgg16.preprocess_input(img_tensor)
-            feature_vector = model.predict(img_tensor, verbose=0).flatten()
-            features.append(feature_vector)
-            count += 1
-            if count % 50 == 0:
-                print(f"  Processed {count} images...")
-        except Exception as e:
-            print(f"Error processing image from dataset: {e}")
-            continue
-    return np.array(features)
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("reference_dir",type=Path)
+    parser.add_argument("--output",type=Path,required=True)
+    parser.add_argument("--version",required=True)
+    parser.add_argument("--max-images",type=int,default=2000)
+    parser.add_argument("--nu",type=float,default=0.3)
+    args=parser.parse_args()
+    if not re.fullmatch(r"[a-zA-Z0-9._-]{1,80}",args.version):
+        parser.error("Use a simple model version identifier.")
+    if not 0 < args.nu <= 1 or args.max_images < 10:
+        parser.error("Require 0 < nu <= 1 and at least ten images.")
+    if args.output.exists():
+        parser.error("Output directory must not already exist.")
+    if not args.reference_dir.is_dir():
+        parser.error("Reference directory does not exist.")
+    import numpy as np
+    import sklearn
+    import joblib
+    from tensorflow.keras.applications import VGG16
+    from tensorflow.keras.applications.vgg16 import preprocess_input
+    from sklearn.preprocessing import StandardScaler
+    from sklearn.svm import OneClassSVM
+    images=sorted(p for p in args.reference_dir.rglob("*") if p.is_file() and p.suffix.lower() in {".png",".jpg",".jpeg",".webp"})[:args.max_images]
+    if len(images)<10:
+        parser.error("At least ten reference images are required.")
+    extractor=VGG16(weights="imagenet",include_top=False,pooling="avg")
+    features=[]
+    seen=set()
+    for path in images:
+        if path.stat().st_size>MAX_BYTES:
+            parser.error(f"Oversized training image: {path.name}")
+        digest=sha256_file(path)
+        if digest in seen:
+            parser.error(f"Duplicate image: {path.name}")
+        seen.add(digest)
+        data=np.asarray(decode_image(path.read_bytes()),dtype=np.float32)[None,...]
+        features.append(extractor.predict(preprocess_input(data),verbose=0)[0])
+    scaler=StandardScaler()
+    matrix=scaler.fit_transform(np.asarray(features))
+    svm=OneClassSVM(kernel="rbf",gamma="auto",nu=args.nu).fit(matrix)
+    args.output.mkdir(parents=True,exist_ok=False)
+    joblib.dump(scaler,args.output/"scaler.joblib")
+    joblib.dump(svm,args.output/"svm_model.joblib")
+    manifest={
+        "model_id":"vgg16-ocsvm","model_version":args.version,
+        "feature_extractor":"VGG16 ImageNet global average pooling",
+        "feature_dimensions":512,"input_size":[224,224],
+        "detector":"OneClassSVM (RBF)","scikit_learn_version":sklearn.__version__,
+        "threshold":0.0,"score_direction":"lower_is_more_anomalous",
+        "artifacts":{name:sha256_file(args.output/name) for name in ("scaler.joblib","svm_model.joblib")},
+        "training_provenance":f"User-supplied directory; {len(features)} images, nu={args.nu}. Dataset provenance and split documentation required separately.",
+        "limitations":"Unvalidated anomaly model; no calibrated deepfake probability."
+    }
+    (args.output/"model_manifest.json").write_text(json.dumps(manifest,indent=2)+"\n",encoding="utf-8")
+    print(f"Saved candidate model to {args.output}; benchmark and review before replacing trusted deployment artifacts.")
 
-# --- Step 2: Training the Unsupervised Anomaly Detection Model ---
-def train_detector(features):
-    """
-    Trains a One-Class SVM model on the extracted features.
-    """
-    print("Training One-Class SVM model...")
-    scaler = StandardScaler()
-    scaled_features = scaler.fit_transform(features)
-    
-    # --- THIS IS THE KEY CHANGE ---
-    # We are making the boundary much more flexible by increasing nu.
-    # This allows for more variety in "real" photos.
-    model = OneClassSVM(kernel='rbf', gamma='auto', nu=0.3) # <-- CHANGED FROM 0.1 to 0.3
-    
-    model.fit(scaled_features)
-    print("Training complete.")
-    return model, scaler
-
-# --- Main script execution ---
-if __name__ == '__main__':
-    print("Loading CelebA dataset from TensorFlow Datasets...")
-    try:
-        real_dataset = tfds.load(
-            name='celeb_a',
-            split='train',
-            as_supervised=False
-        )
-        print("Dataset loaded successfully.")
-    except Exception as e:
-        print(f"Failed to load dataset: {e}")
-        exit()
-
-    print("Loading VGG16 model...")
-    vgg_model = VGG16(weights='imagenet', include_top=False, pooling='avg')
-    print("VGG16 model loaded.")
-
-    real_features = extract_features(real_dataset, vgg_model)
-    
-    if real_features.size > 0:
-        if_model, feature_scaler = train_detector(real_features)
-        
-        # --- NEW PART: SAVE THE MODELS ---
-        print("Saving models to disk...")
-        joblib.dump(if_model, 'svm_model.joblib')
-        joblib.dump(feature_scaler, 'scaler.joblib')
-        print("Models saved successfully as 'svm_model.joblib' and 'scaler.joblib'.")
-        print("You can now run the 'backend_server.py'.")
-        
-    else:
-        print("No features extracted. The dataset might be empty or a problem occurred.")
+if __name__=="__main__":
+    main()

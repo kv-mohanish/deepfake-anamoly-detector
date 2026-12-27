@@ -1,0 +1,17 @@
+{
+  "model_id": "vgg16-ocsvm",
+  "model_version": "legacy-1.0",
+  "feature_extractor": "VGG16 ImageNet global average pooling",
+  "feature_dimensions": 512,
+  "input_size": [224, 224],
+  "detector": "OneClassSVM (RBF)",
+  "scikit_learn_version": "1.7.2",
+  "threshold": 0.0,
+  "score_direction": "lower_is_more_anomalous",
+  "artifacts": {
+    "scaler.joblib": "f09b48cae658030ef6839e7dbe93eeeb7159b0bd66cd67f563ca74d211a96c87",
+    "svm_model.joblib": "afc9bfb74c82ae7f200666d407f7522b331ecdd61b3d485bee39e58c6633ee1b"
+  },
+  "training_provenance": "Legacy repository artifacts; original training split and run metadata are not available. The included historical training script uses CelebA.",
+  "limitations": "Research anomaly detection only; no independently validated deepfake accuracy or calibrated probability."
+}

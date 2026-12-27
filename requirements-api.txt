@@ -1,0 +1,3 @@
+# Lean Linux CPU runtime; Streamlit is not needed by the Flask frontend.
+-r requirements-core.txt
+tensorflow-cpu>=2.16,<2.19

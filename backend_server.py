@@ -1,90 +1,108 @@
-import numpy as np
-import tensorflow as tf
-from tensorflow.keras.applications import VGG16
-from tensorflow.keras.preprocessing import image
-from sklearn.svm import OneClassSVM
-from sklearn.preprocessing import StandardScaler
-import joblib
-from flask import Flask, request, jsonify
-from flask_cors import CORS  # Import CORS
-import io
+"""Flask app factory and WSGI entry point."""
+import logging
+import math
+import os
+from time import perf_counter
+from uuid import uuid4
+from flask import Flask, g, jsonify, request, send_file
+from detector import ROOT, MAX_BYTES, DEFAULT, InvalidImage, ModelBusy, ModelUnavailable
 
-# --- 1. Initialize Flask App ---
-app = Flask(__name__)
-# Enable CORS to allow requests from your HTML file
-CORS(app)
+def create_app(predictor=None, detector=DEFAULT):
+    app = Flask(__name__, static_folder=None)
+    app.config.update(MAX_CONTENT_LENGTH=MAX_BYTES + 64 * 1024,
+                      MAX_FORM_MEMORY_SIZE=256 * 1024, MAX_FORM_PARTS=3)
+    score_image = predictor or detector.predict
+    metadata = detector.metadata()
+    threshold = float(metadata["threshold"])
 
-# --- 2. Load Pre-trained Models ONCE on startup ---
-print("Loading VGG16 model...")
-vgg_model = VGG16(weights='imagenet', include_top=False, pooling='avg')
-print("VGG16 model loaded.")
+    @app.before_request
+    def request_context():
+        g.request_id = uuid4().hex
+        g.started = perf_counter()
 
-print("Loading saved SVM model and scaler...")
-try:
-    if_model = joblib.load('svm_model.joblib')
-    scaler = joblib.load('scaler.joblib')
-    print("SVM model and scaler loaded successfully.")
-except FileNotFoundError:
-    print("Error: 'svm_model.joblib' or 'scaler.joblib' not found.")
-    print("Please run 'train_model.py' first to create these files.")
-    exit()
+    @app.after_request
+    def headers(response):
+        response.headers["X-Request-ID"] = g.request_id
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' blob: data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        response.headers["Cache-Control"] = "no-store"
+        app.logger.info("request_id=%s method=%s route=%s status=%d duration_ms=%.2f",
+                        g.request_id, request.method, request.url_rule.rule if request.url_rule else "unmatched",
+                        response.status_code, (perf_counter() - g.started) * 1000)
+        return response
 
-# --- 3. Define the Prediction Function ---
-def process_and_predict(img_bytes):
-    """
-    Takes image bytes, processes them, and returns a prediction.
-    """
-    try:
-        # Load image from bytes
-        img = image.load_img(io.BytesIO(img_bytes), target_size=(224, 224))
-        
-        # Pre-process for VGG16
-        img_array = image.img_to_array(img)
-        img_array = np.expand_dims(img_array, axis=0)
-        img_array = tf.keras.applications.vgg16.preprocess_input(img_array)
-        
-        # Extract features
-        feature_vector = vgg_model.predict(img_array, verbose=0).flatten()
-        
-        # Scale features
-        scaled_feature = scaler.transform([feature_vector])
-        
-        # Get prediction score
-        score = if_model.decision_function(scaled_feature)[0]
-        
-        return score
-    except Exception as e:
-        print(f"Error during prediction: {e}")
-        return None
+    def error(code, message, status):
+        return jsonify(error=message, code=code, request_id=g.request_id), status
 
-# --- 4. Define the API Endpoint ---
-@app.route('/predict', methods=['POST'])
-def handle_prediction():
-    if 'image' not in request.files:
-        return jsonify({'error': 'No image file provided'}), 400
-        
-    file = request.files['image']
-    
-    if file.filename == '':
-        return jsonify({'error': 'No image selected'}), 400
+    @app.get("/")
+    def home():
+        return send_file(ROOT / "index.html")
 
-    if file:
-        # Read image file as bytes
-        img_bytes = file.read()
-        
-        # Get prediction
-        score = process_and_predict(img_bytes)
-        
-        if score is not None:
-            # --- MODIFIED RESPONSE ---
-            # Only send back the score
-            return jsonify({
-                'score': f"{score:.4f}"
-            })
-        else:
-            return jsonify({'error': 'Failed to process image'}), 500
+    @app.get("/assets/app.js")
+    def script():
+        return send_file(ROOT / "web" / "app.js", mimetype="text/javascript")
 
-# --- 5. Run the Server ---
-if __name__ == '__main__':
-    # Running on 0.0.0.0 makes it accessible on your local network
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    @app.get("/assets/style.css")
+    def stylesheet():
+        return send_file(ROOT / "web" / "style.css", mimetype="text/css")
+
+    @app.get("/health")
+    @app.get("/health/live")
+    def live():
+        return jsonify(status="running")
+
+    @app.get("/health/ready")
+    def ready():
+        try:
+            detector.warmup()
+            return jsonify(status="ready", model_version=metadata["model_version"])
+        except ModelUnavailable:
+            app.logger.exception("model readiness failed request_id=%s", g.request_id)
+            return error("MODEL_UNAVAILABLE", "Model is not ready.", 503)
+
+    @app.get("/v1/model")
+    def model():
+        return jsonify(metadata)
+
+    @app.errorhandler(413)
+    def too_large(_):
+        return error("PAYLOAD_TOO_LARGE", "Image or form exceeds upload limits.", 413)
+
+    @app.post("/predict")
+    @app.post("/v1/predict")
+    def handle_prediction():
+        if request.mimetype != "multipart/form-data":
+            return error("UNSUPPORTED_MEDIA_TYPE", "Use multipart/form-data with one image field.", 415)
+        files = request.files.getlist("image")
+        if len(files) != 1 or not files[0].filename or len(request.files) != 1 or request.form:
+            return error("INVALID_REQUEST", "Provide exactly one image file and no additional fields.", 400)
+        image_data = files[0].read(MAX_BYTES + 1)
+        if len(image_data) > MAX_BYTES:
+            return error("PAYLOAD_TOO_LARGE", "Image exceeds the 10 MiB limit.", 413)
+        try:
+            score = float(score_image(image_data))
+            if not math.isfinite(score):
+                raise ModelUnavailable("Nonfinite score")
+            anomaly = score < threshold
+            return jsonify(score=score, is_anomaly=anomaly,
+                           verdict="anomaly" if anomaly else "in_distribution",
+                           threshold=threshold, model_version=metadata["model_version"],
+                           request_id=g.request_id, disclaimer=metadata["limitations"])
+        except InvalidImage as exc:
+            return error("INVALID_IMAGE", str(exc), 422)
+        except ModelBusy:
+            response, status = error("MODEL_BUSY", "Inference is busy. Retry shortly.", 503)
+            response.headers["Retry-After"] = "2"
+            return response, status
+        except Exception:
+            app.logger.exception("inference failed request_id=%s", g.request_id)
+            return error("MODEL_UNAVAILABLE", "Model inference is temporarily unavailable.", 503)
+
+    return app
+
+app = create_app()
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    app.run(host="127.0.0.1", port=int(os.getenv("PORT", "5000")))
