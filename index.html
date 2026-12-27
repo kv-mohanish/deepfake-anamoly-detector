@@ -126,7 +126,7 @@
 <script type="module">
     // ========== CONFIG ==========
     // Set to your backend endpoint. Use full URL for local dev to avoid ambiguous relative path issues.
-    const API_URL = 'http://127.0.0.1:5000/predict';
+    const API_URL = '/predict';
 
     // Size limits
     const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB allowed
@@ -186,22 +186,22 @@
         if (scoreValue < -0.5) {
             progressCircle.style.stroke = '#ef4444';
             resultText.style.color = '#fca5a5';
-            verdictBadge.textContent = '⚠️ Likely Deepfake';
+            verdictBadge.textContent = '⚠️ Statistical outlier';
             verdictBadge.className = 'mt-4 inline-block px-6 py-2 rounded-full font-semibold text-lg bg-red-500/20 text-red-300';
         } else if (scoreValue < 0) {
             progressCircle.style.stroke = '#f59e0b';
             resultText.style.color = '#fcd34d';
-            verdictBadge.textContent = '⚡ Suspicious';
+            verdictBadge.textContent = 'Statistical outlier';
             verdictBadge.className = 'mt-4 inline-block px-6 py-2 rounded-full font-semibold text-lg bg-yellow-500/20 text-yellow-300';
         } else if (scoreValue < 0.5) {
             progressCircle.style.stroke = '#3b82f6';
             resultText.style.color = '#93c5fd';
-            verdictBadge.textContent = '✓ Probably Authentic';
+            verdictBadge.textContent = '✓ Within learned distribution';
             verdictBadge.className = 'mt-4 inline-block px-6 py-2 rounded-full font-semibold text-lg bg-blue-500/20 text-blue-300';
         } else {
             progressCircle.style.stroke = '#10b981';
             resultText.style.color = '#6ee7b7';
-            verdictBadge.textContent = '✓ Highly Authentic';
+            verdictBadge.textContent = '✓ Within learned distribution';
             verdictBadge.className = 'mt-4 inline-block px-6 py-2 rounded-full font-semibold text-lg bg-green-500/20 text-green-300';
         }
         verdictBadge.classList.remove('hidden');
@@ -423,5 +423,5 @@
     });
 
 </script>
-</body>
+<p style="max-width:42rem;margin:1rem auto;color:#d8c7e7;text-align:center">Research prototype. An anomaly score is not a deepfake probability or proof of image authenticity.</p></body>
 </html>
